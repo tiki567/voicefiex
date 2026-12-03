@@ -1,0 +1,6 @@
+{
+  "name": "VoxTune",
+  "description": "Studio thu âm và biến đổi giọng nói chuyên sâu với tùy chỉnh cao độ, âm sắc (formant), lọc nhiễu, EQ và hiệu ứng không gian.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
