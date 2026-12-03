@@ -16,35 +16,48 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.SpatialAudioOff
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.audio.PresetCategory
 import com.example.audio.VoicePreset
 import com.example.ui.theme.AmberWarm
@@ -52,27 +65,55 @@ import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.CyanAccent
 import com.example.ui.theme.StudioOutline
 import com.example.ui.theme.StudioOutlineSubtle
-import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
 import com.example.ui.theme.StudioSurfaceHigh
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
+/**
+ * Parameter slider with unlimited adjustment support:
+ * - Slider dynamically expands its track if the value exceeds [defaultRange]
+ * - Minus/Plus buttons step freely beyond [defaultRange] (only guarded by physical [hardMin]/[hardMax])
+ * - Tapping the numeric readout badge lets the user type any arbitrary value directly
+ */
 @Composable
 fun StudioParameterSlider(
     title: String,
     valueText: String,
     value: Float,
-    valueRange: ClosedFloatingPointRange<Float>,
+    defaultRange: ClosedFloatingPointRange<Float>,
     onValueChange: (Float) -> Unit,
     accentColor: Color = CyanAccent,
     hint: String? = null,
-    stepAmount: Float? = null,
+    stepAmount: Float = 0.05f,
+    displayMultiplier: Float = 1f,
+    unitLabel: String = "",
+    hardMin: Float? = null,
+    hardMax: Float? = null,
     sliderTestTag: String,
     modifier: Modifier = Modifier
 ) {
+    var showNumberDialog by remember { mutableStateOf(false) }
+
+    val effectiveMin = min(defaultRange.start, value)
+    val effectiveMax = max(defaultRange.endInclusive, value)
+    val sliderRange = if (effectiveMax > effectiveMin) {
+        effectiveMin..effectiveMax
+    } else {
+        defaultRange
+    }
+
+    fun clampPhysical(candidate: Float): Float {
+        var res = candidate
+        if (hardMin != null) res = max(hardMin, res)
+        if (hardMax != null) res = min(hardMax, res)
+        return res
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -102,50 +143,59 @@ fun StudioParameterSlider(
                 }
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Box(
+            Surface(
+                onClick = { showNumberDialog = true },
+                shape = RoundedCornerShape(8.dp),
+                color = accentColor.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.42f)),
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accentColor.copy(alpha = 0.14f))
-                    .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("${sliderTestTag}_value_pill")
             ) {
-                Text(
-                    text = valueText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = accentColor,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = valueText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accentColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Nhập số tùy ý cho $title",
+                        tint = accentColor.copy(alpha = 0.8f),
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (stepAmount != null) {
-                IconButton(
-                    onClick = {
-                        val next = (value - stepAmount).coerceIn(valueRange.start, valueRange.endInclusive)
-                        onValueChange(next)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("${sliderTestTag}_minus")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Remove,
-                        contentDescription = "Giảm $title",
-                        tint = TextSecondary
-                    )
-                }
+            IconButton(
+                onClick = { onValueChange(clampPhysical(value - stepAmount)) },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("${sliderTestTag}_minus")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "Giảm $title",
+                    tint = TextSecondary
+                )
             }
 
             Slider(
-                value = value,
-                onValueChange = onValueChange,
-                valueRange = valueRange,
+                value = value.coerceIn(sliderRange.start, sliderRange.endInclusive),
+                onValueChange = { onValueChange(clampPhysical(it)) },
+                valueRange = sliderRange,
                 colors = SliderDefaults.colors(
                     thumbColor = accentColor,
                     activeTrackColor = accentColor,
@@ -156,24 +206,79 @@ fun StudioParameterSlider(
                     .testTag(sliderTestTag)
             )
 
-            if (stepAmount != null) {
-                IconButton(
-                    onClick = {
-                        val next = (value + stepAmount).coerceIn(valueRange.start, valueRange.endInclusive)
-                        onValueChange(next)
-                    },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("${sliderTestTag}_plus")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = "Tăng $title",
-                        tint = TextSecondary
-                    )
-                }
+            IconButton(
+                onClick = { onValueChange(clampPhysical(value + stepAmount)) },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("${sliderTestTag}_plus")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Tăng $title",
+                    tint = TextSecondary
+                )
             }
         }
+    }
+
+    if (showNumberDialog) {
+        val initialDisplay = (value * displayMultiplier).let { num ->
+            val rounded = (num * 100f).roundToInt() / 100f
+            if (rounded % 1f == 0f) rounded.toInt().toString() else rounded.toString()
+        }
+        var inputText by remember(value) { mutableStateOf(initialDisplay) }
+        val parsedValue = inputText.replace(',', '.').toFloatOrNull()
+
+        AlertDialog(
+            onDismissRequest = { showNumberDialog = false },
+            containerColor = StudioSurfaceElevated,
+            title = {
+                Text(
+                    text = "$title (${if (unitLabel.isBlank()) "Tự do" else unitLabel})",
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Nhập bất kỳ giá trị nào theo ý muốn (không giới hạn ngưỡng tối đa).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        singleLine = true,
+                        suffix = if (unitLabel.isNotBlank()) {
+                            { Text(unitLabel, color = accentColor) }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("${sliderTestTag}_number_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (parsedValue != null) {
+                            onValueChange(clampPhysical(parsedValue / displayMultiplier))
+                            showNumberDialog = false
+                        }
+                    },
+                    enabled = parsedValue != null,
+                    modifier = Modifier.testTag("${sliderTestTag}_number_confirm")
+                ) {
+                    Text(stringResource(R.string.dialog_apply))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNumberDialog = false }) {
+                    Text(stringResource(R.string.dialog_cancel))
+                }
+            }
+        )
     }
 }
 

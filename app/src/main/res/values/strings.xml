@@ -28,39 +28,55 @@
     <string name="studio_compare_tuned">Đang nghe bản chỉnh</string>
     <string name="studio_processing">Đang xử lý DSP…</string>
     <string name="studio_presets_title">Bộ lọc nhanh &amp; Biến giọng</string>
-    <string name="studio_manual_title">Tùy chỉnh tay chi tiết</string>
+    <string name="studio_manual_title">Tùy chỉnh tay không giới hạn</string>
+    <string name="studio_unlimited_hint">Chạm vào ô số hoặc dùng nút -/+ để chỉnh vượt ngưỡng thoải mái</string>
     <string name="studio_save_preset">Lưu Preset</string>
     <string name="studio_reset_params">Đặt lại</string>
     <string name="studio_save_copy">Lưu bản chỉnh</string>
     <string name="studio_export_wav">Xuất WAV</string>
     <string name="studio_share">Chia sẻ</string>
 
-    <string name="tab_voice_pitch">Giọng &amp; Cao độ</string>
-    <string name="tab_clean_eq">Lọc &amp; EQ</string>
+    <string name="tab_voice_pitch">Giọng nói</string>
+    <string name="tab_clean_enhance">Lọc &amp; Sửa</string>
+    <string name="tab_eq_filter">EQ &amp; Tần số</string>
     <string name="tab_fx_space">Hiệu ứng</string>
 
     <string name="param_pitch">Cao độ (Pitch)</string>
-    <string name="param_pitch_hint">Âm = trầm hơn • Dương = cao hơn (+5.5 st cho giọng nữ)</string>
+    <string name="param_pitch_hint">Không giới hạn: kéo hoặc nhập số bất kỳ (+5.5 st cho giọng nữ)</string>
     <string name="param_formant">Âm sắc / Độ mảnh (Formant)</string>
-    <string name="param_formant_hint">Điều chỉnh độ dày cổ họng độc lập với cao độ (dương = giọng nữ thanh)</string>
+    <string name="param_formant_hint">Điều chỉnh độ dày cổ họng độc lập (dương = thanh/nữ tính)</string>
     <string name="param_speed">Tốc độ nói (Speed)</string>
     <string name="param_vibrato">Độ rung giọng (Vibrato)</string>
+    <string name="param_vibrato_rate">Tần số rung (Vibrato Rate)</string>
 
     <string name="param_noise_gate">Khử nhiễu nền (Noise Gate)</string>
     <string name="param_noise_gate_hint">Loại bỏ tiếng quạt và tạp âm khoảng lặng</string>
     <string name="param_compressor">Nén &amp; Rõ giọng (Compressor)</string>
     <string name="param_compressor_hint">Cân bằng âm lượng to/nhỏ giúp giọng đầy đặn hơn</string>
+    <string name="param_deesser">Giảm chói âm S/X (De-Esser)</string>
+    <string name="param_deesser_hint">Làm mượt tiếng rít khi tăng cao độ hoặc tăng Treble</string>
+    <string name="param_warmth">Độ ấm Analog (Warmth)</string>
+    <string name="param_warmth_hint">Tăng hài âm ấm áp, giảm cảm giác chát hoặc gắt</string>
+    <string name="param_output_gain">Âm lượng đầu ra (Output Gain)</string>
+    <string name="param_auto_trim">Cắt lặng đầu/cuối (Auto Trim)</string>
     <string name="param_highpass">Cắt ù nền (De-Rumble)</string>
     <string name="param_normalize">Chuẩn hóa âm lượng (Normalize)</string>
-    <string name="param_eq_title">Equalizer 3 dải tần</string>
-    <string name="param_eq_bass">Trầm (Bass)</string>
-    <string name="param_eq_mid">Trung (Mid)</string>
-    <string name="param_eq_treble">Cao (Treble)</string>
 
-    <string name="param_reverb">Tiếng vang phòng (Reverb)</string>
-    <string name="param_echo">Vọng lại (Echo)</string>
+    <string name="param_eq_title">Equalizer &amp; Bộ lọc dải tần</string>
+    <string name="param_eq_bass">Trầm (Bass 125 Hz)</string>
+    <string name="param_eq_mid">Trung (Mid 1.4 kHz)</string>
+    <string name="param_eq_treble">Cao (Treble 5.8 kHz)</string>
+    <string name="param_highpass_hz">Cắt tần số trầm (High-Pass)</string>
+    <string name="param_lowpass_hz">Cắt tần số cao (Low-Pass / Radio)</string>
+
+    <string name="param_chorus">Hợp ca / Dày giọng (Chorus)</string>
+    <string name="param_reverb">Tiếng vang phòng (Reverb Mix)</string>
+    <string name="param_reverb_room">Kích thước phòng (Room Size)</string>
+    <string name="param_echo">Vọng lại (Echo Mix)</string>
     <string name="param_echo_delay">Độ trễ Echo</string>
+    <string name="param_echo_feedback">Độ lặp lại Echo (Feedback)</string>
     <string name="param_robot">Giọng Robot (Ring Mod)</string>
+    <string name="param_bitcrush">Bộ đàm / Retro (Bitcrush)</string>
 
     <string name="library_title">Thư Viện Bản Thu</string>
     <string name="library_recordings_tab">Bản thu (%1$d)</string>
@@ -69,8 +85,10 @@
     <string name="library_empty_desc">Các đoạn thu âm và bản chỉnh giọng của bạn sẽ được lưu gọn gàng tại đây.</string>
     <string name="dialog_save_preset_title">Lưu cấu hình chỉnh âm</string>
     <string name="dialog_preset_name_hint">Ví dụ: Giọng nữ dịu của tôi</string>
+    <string name="dialog_custom_value_title">Nhập giá trị tùy chỉnh</string>
     <string name="dialog_rename_title">Đổi tên bản thu</string>
     <string name="dialog_confirm">Lưu</string>
+    <string name="dialog_apply">Áp dụng</string>
     <string name="dialog_cancel">Hủy</string>
     <string name="dialog_delete">Xóa</string>
 </resources>

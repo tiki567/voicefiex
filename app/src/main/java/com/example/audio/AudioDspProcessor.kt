@@ -15,28 +15,32 @@ import kotlin.math.tanh
 
 /**
  * Pure Kotlin studio audio DSP pipeline operating on 44.1 kHz mono float PCM (-1..1).
- *
- * Signal flow:
- * 1. Pre-cleaning: 80 Hz High-Pass (de-rumble) -> Soft-Knee Noise Gate -> Vocal Compressor
- * 2. Pitch & Speed: WSOLA time-scale modification + Anti-aliased Cubic Hermite Resampler
- * 3. Independent Formant Shifting: STFT Cepstral Spectral-Envelope Warping (zero phase distortion)
- * 4. 3-Band Studio Parametric EQ (120 Hz LowShelf, 1.4 kHz Peaking, 6 kHz HighShelf)
- * 5. Modulation & Space FX: Vibrato -> Robot Ring-Mod -> Damped Echo -> Schroeder Reverb
- * 6. Output Stage: Optional Peak Normalization + Soft-Knee tanh Limiter
+ * Designed without artificial parameter caps so users can push effects freely.
  */
 object AudioDspProcessor {
 
     private const val SR = WavAudioIO.SAMPLE_RATE.toFloat()
+    private const val MAX_OUTPUT_SAMPLES = WavAudioIO.SAMPLE_RATE * 600 // 10 min memory safety cap
 
     fun process(input: FloatArray, params: VoiceTuningParams): FloatArray {
         if (input.isEmpty()) return FloatArray(0)
         if (params.isNeutral) return input.copyOf()
 
-        var signal = input.copyOf()
+        var signal = if (params.autoTrimSilence) {
+            trimSilence(input)
+        } else {
+            input.copyOf()
+        }
+        if (signal.isEmpty()) return input.copyOf()
 
-        // 1. Pre-cleaning: High-pass de-rumble
-        if (params.highPassEnabled) {
-            signal = applyBiquad(signal, BiquadCoeffs.highPass(SR, 80f, 0.707f))
+        // 1. Pre-cleaning: Variable High-Pass de-rumble & Low-Pass filter
+        if (params.highPassEnabled && params.highPassHz > 15f) {
+            val hp = params.highPassHz.coerceIn(15f, 18000f)
+            signal = applyBiquad(signal, BiquadCoeffs.highPass(SR, hp, 0.707f))
+        }
+        if (params.lowPassHz < 19500f) {
+            val lp = params.lowPassHz.coerceIn(250f, 19500f)
+            signal = applyBiquad(signal, BiquadCoeffs.lowPass(SR, lp, 0.707f))
         }
 
         // 2. Noise gate (background hiss reduction)
@@ -44,80 +48,114 @@ object AudioDspProcessor {
             signal = applyNoiseGate(signal, params.noiseGateStrength)
         }
 
-        // 3. Vocal compressor (evens out levels & brings out presence)
+        // 3. De-Esser (tames harsh S/Sh sibilance)
+        if (params.deEsserStrength > 0.01f) {
+            signal = applyDeEsser(signal, params.deEsserStrength)
+        }
+
+        // 4. Vocal compressor
         if (params.compressorAmount > 0.01f) {
             signal = applyCompressor(signal, params.compressorAmount)
         }
 
-        // 4. Independent Pitch & Speed via WSOLA + Cubic Resampling
-        val pitchRatio = 2.0.pow(params.pitchSemitones / 12.0).toFloat().coerceIn(0.45f, 2.25f)
-        val speedRatio = params.speedMultiplier.coerceIn(0.5f, 2.0f)
+        // 5. Independent Pitch & Speed via WSOLA + Cubic Resampling (unconstrained pitch/speed)
+        val pitchRatio = 2.0.pow(params.pitchSemitones / 12.0).toFloat().coerceAtLeast(0.05f)
+        val speedRatio = params.speedMultiplier.coerceAtLeast(0.05f)
 
-        if (abs(pitchRatio - 1.0f) > 0.005f || abs(speedRatio - 1.0f) > 0.005f) {
-            val stretchFactor = (pitchRatio / speedRatio).coerceIn(0.35f, 3.0f)
+        if (abs(pitchRatio - 1.0f) > 0.004f || abs(speedRatio - 1.0f) > 0.004f) {
+            val stretchFactor = (pitchRatio / speedRatio).coerceIn(0.08f, 12.0f)
             if (abs(stretchFactor - 1.0f) > 0.005f) {
                 signal = wsolaTimeStretch(signal, stretchFactor)
             }
-            if (abs(pitchRatio - 1.0f) > 0.005f) {
+            if (abs(pitchRatio - 1.0f) > 0.004f) {
                 if (pitchRatio > 1.05f) {
-                    // Anti-aliasing lowpass before downsampling pitch-up
-                    val cutoff = (SR * 0.45f / pitchRatio).coerceIn(3500f, 19500f)
+                    val cutoff = (SR * 0.45f / pitchRatio).coerceIn(1200f, 19500f)
                     signal = applyBiquad(signal, BiquadCoeffs.lowPass(SR, cutoff, 0.707f))
                 }
                 signal = resampleCubic(signal, pitchRatio)
             }
         }
 
-        // 5. Independent Formant Shifting via Cepstral Spectral-Envelope Warping
-        // Because pitch resampling already moved formants by pitchRatio, we warp by targetFormant / pitchRatio
-        val targetFormantRatio = 2.0.pow(params.formantSemitones / 12.0).toFloat().coerceIn(0.55f, 1.85f)
-        val relativeWarp = (targetFormantRatio / pitchRatio).coerceIn(0.50f, 2.0f)
+        // 6. Independent Formant Shifting via Cepstral Spectral-Envelope Warping
+        val targetFormantRatio = 2.0.pow(params.formantSemitones / 12.0).toFloat().coerceAtLeast(0.10f)
+        val relativeWarp = (targetFormantRatio / pitchRatio).coerceIn(0.15f, 6.0f)
         if (abs(relativeWarp - 1.0f) > 0.02f) {
             signal = applyCepstralFormantWarp(signal, relativeWarp)
         }
 
-        // 6. 3-Band Parametric Studio EQ
-        if (abs(params.bassGainDb) > 0.1f) {
+        // 7. 3-Band Parametric Studio EQ
+        if (abs(params.bassGainDb) > 0.05f) {
             signal = applyBiquad(signal, BiquadCoeffs.lowShelf(SR, 125f, params.bassGainDb))
         }
-        if (abs(params.midGainDb) > 0.1f) {
+        if (abs(params.midGainDb) > 0.05f) {
             signal = applyBiquad(signal, BiquadCoeffs.peaking(SR, 1400f, 1.1f, params.midGainDb))
         }
-        if (abs(params.trebleGainDb) > 0.1f) {
+        if (abs(params.trebleGainDb) > 0.05f) {
             signal = applyBiquad(signal, BiquadCoeffs.highShelf(SR, 5800f, params.trebleGainDb))
         }
 
-        // 7. Vibrato modulation
-        if (params.vibratoIntensity > 0.01f) {
-            signal = applyVibrato(signal, params.vibratoIntensity)
+        // 8. Analog Warmth / Tape Saturation
+        if (params.warmthDrive > 0.01f) {
+            signal = applyWarmthSaturation(signal, params.warmthDrive)
         }
 
-        // 8. Robot Ring-Mod + Metallic Comb
+        // 9. Vibrato modulation (custom rate & depth)
+        if (params.vibratoIntensity > 0.01f) {
+            signal = applyVibrato(signal, params.vibratoIntensity, params.vibratoRateHz)
+        }
+
+        // 10. Chorus / Vocal Doubler
+        if (params.chorusMix > 0.01f) {
+            signal = applyChorus(signal, params.chorusMix)
+        }
+
+        // 11. Robot Ring-Mod + Metallic Comb
         if (params.robotIntensity > 0.01f) {
             signal = applyRobotEffect(signal, params.robotIntensity)
         }
 
-        // 9. Warm Damped Echo
-        if (params.echoMix > 0.01f) {
-            signal = applyEcho(signal, params.echoMix, params.echoDelayMs)
+        // 12. Bitcrush / Retro Lo-Fi
+        if (params.bitcrushAmount > 0.01f) {
+            signal = applyBitcrush(signal, params.bitcrushAmount)
         }
 
-        // 10. Schroeder Room/Hall Reverb
+        // 13. Warm Damped Echo (configurable delay & feedback)
+        if (params.echoMix > 0.01f && params.echoDelayMs > 5f) {
+            signal = applyEcho(signal, params.echoMix, params.echoDelayMs, params.echoFeedback)
+        }
+
+        // 14. Schroeder Room/Hall Reverb (configurable mix & room size)
         if (params.reverbMix > 0.01f) {
-            signal = applySchroederReverb(signal, params.reverbMix)
+            signal = applySchroederReverb(signal, params.reverbMix, params.reverbRoomSize)
         }
 
-        // 11. Output Normalization & Soft Brickwall Limiter
-        applyOutputStage(signal, params.normalizeEnabled)
+        // 15. Output Stage: Gain Boost, Normalization & Soft Brickwall Limiter
+        applyOutputStage(signal, params.normalizeEnabled, params.outputGainDb)
         return signal
+    }
+
+    private fun trimSilence(input: FloatArray): FloatArray {
+        val threshold = 0.012f
+        val padSamples = (SR * 0.08f).toInt()
+        var start = 0
+        while (start < input.size && abs(input[start]) < threshold) {
+            start++
+        }
+        if (start >= input.size) return input.copyOf()
+        var end = input.lastIndex
+        while (end > start && abs(input[end]) < threshold) {
+            end--
+        }
+        val safeStart = max(0, start - padSamples)
+        val safeEnd = min(input.lastIndex, end + padSamples)
+        return input.copyOfRange(safeStart, safeEnd + 1)
     }
 
     private fun applyNoiseGate(input: FloatArray, strength: Float): FloatArray {
         val out = FloatArray(input.size)
-        // Threshold from -56 dB (gentle) to -24 dB (aggressive)
         val thresholdDb = -56f + strength * 32f
         val thresholdLin = 10.0.pow(thresholdDb / 20.0).toFloat()
-        val floorGain = (1f - strength * 0.88f).coerceIn(0.06f, 1f)
+        val floorGain = (1f - strength * 0.88f).coerceIn(0.02f, 1f)
 
         val attackCoeff = exp(-1.0 / (0.004 * SR)).toFloat()
         val releaseCoeff = exp(-1.0 / (0.085 * SR)).toFloat()
@@ -151,11 +189,33 @@ object AudioDspProcessor {
         return out
     }
 
+    private fun applyDeEsser(input: FloatArray, strength: Float): FloatArray {
+        // Sidechain bandpass detects sibilance around 6.5 kHz and dynamically ducks sharp highs
+        val sibilanceBand = applyBiquad(input, BiquadCoeffs.peaking(SR, 6500f, 1.8f, 12f))
+        val highShelfDetector = applyBiquad(sibilanceBand, BiquadCoeffs.highPass(SR, 4200f, 0.707f))
+        val out = FloatArray(input.size)
+        val threshold = (0.18f - strength * 0.13f).coerceAtLeast(0.02f)
+        val attack = exp(-1.0 / (0.002 * SR)).toFloat()
+        val release = exp(-1.0 / (0.045 * SR)).toFloat()
+        var env = 0f
+
+        for (i in input.indices) {
+            val s = abs(highShelfDetector[i])
+            env = if (s > env) attack * env + (1f - attack) * s else release * env + (1f - release) * s
+            val excess = (env - threshold).coerceAtLeast(0f)
+            val reduction = (1f - excess * (1.8f + strength * 3.5f)).coerceIn(0.20f, 1f)
+            // Blend between full signal and attenuated sibilance
+            val dryLow = input[i] - highShelfDetector[i] * 0.55f
+            out[i] = dryLow + (highShelfDetector[i] * 0.55f) * reduction
+        }
+        return out
+    }
+
     private fun applyCompressor(input: FloatArray, amount: Float): FloatArray {
         val out = FloatArray(input.size)
-        val thresholdDb = -14f - amount * 14f // -14 dB to -28 dB
-        val ratio = 1f + amount * 4.0f // up to 5:1
-        val makeupDb = amount * 5.5f
+        val thresholdDb = -14f - amount * 14f
+        val ratio = 1f + amount * 4.5f
+        val makeupDb = (amount * 5.0f).coerceAtMost(14f)
         val makeupLin = 10.0.pow(makeupDb / 20.0).toFloat()
 
         val attackCoeff = exp(-1.0 / (0.005 * SR)).toFloat()
@@ -172,8 +232,7 @@ object AudioDspProcessor {
             val envDb = 20f * ln(env) / ln(10f)
             val gainDb = if (envDb > thresholdDb) {
                 val over = envDb - thresholdDb
-                val compressedOver = over / ratio
-                compressedOver - over
+                (over / ratio) - over
             } else 0f
             val gainLin = 10.0.pow(gainDb / 20.0).toFloat() * makeupLin
             out[i] = input[i] * gainLin
@@ -181,12 +240,25 @@ object AudioDspProcessor {
         return out
     }
 
+    private fun applyWarmthSaturation(input: FloatArray, drive: Float): FloatArray {
+        val out = FloatArray(input.size)
+        val driveGain = 1f + drive * 3.5f
+        val mix = drive.coerceIn(0f, 1f)
+        val norm = tanh(driveGain.toDouble()).toFloat().coerceAtLeast(0.1f)
+        for (i in input.indices) {
+            val x = input[i]
+            val sat = tanh((x * driveGain).toDouble()).toFloat() / norm
+            out[i] = x * (1f - mix * 0.85f) + sat * (mix * 0.85f)
+        }
+        return out
+    }
+
     private fun wsolaTimeStretch(input: FloatArray, stretchFactor: Float): FloatArray {
-        val winSize = 1408 // ~32ms at 44.1kHz
+        val winSize = 1408
         val halfWin = winSize / 2
-        val hs = 352 // 75% overlap -> exact COLA for Hann window
-        val ha = max(16f, hs / stretchFactor)
-        val searchDelta = 220 // ~5ms lag search
+        val hs = 352
+        val ha = max(1f, hs / stretchFactor)
+        val searchDelta = 220
 
         if (input.size <= winSize) return input.copyOf()
 
@@ -194,7 +266,8 @@ object AudioDspProcessor {
             (0.5 * (1.0 - cos(2.0 * PI * i / winSize))).toFloat()
         }
 
-        val outLen = max(winSize, (input.size * stretchFactor).roundToInt() + winSize)
+        val targetSamples = (input.size * stretchFactor).roundToInt().coerceIn(winSize, MAX_OUTPUT_SAMPLES)
+        val outLen = min(MAX_OUTPUT_SAMPLES, targetSamples + winSize)
         val out = FloatArray(outLen)
         val norm = FloatArray(outLen)
 
@@ -207,13 +280,11 @@ object AudioDspProcessor {
             var bestOffset = nominalIn
 
             if (outPos > 0) {
-                // Reference overlap segment is the expected continuation from previous frame
                 val refStart = (prevInPos + hs).coerceIn(0, input.size - halfWin)
                 val minCand = max(0, nominalIn - searchDelta)
                 val maxCand = min(input.size - winSize, nominalIn + searchDelta)
 
                 var bestScore = Float.NEGATIVE_INFINITY
-                // Coarse search step 4, then fine ±3
                 var cand = minCand
                 while (cand <= maxCand) {
                     var dot = 0f
@@ -266,7 +337,7 @@ object AudioDspProcessor {
             inPosIdeal += ha
         }
 
-        val actualLen = min(outLen, max(1, (input.size * stretchFactor).roundToInt()))
+        val actualLen = min(outLen, targetSamples)
         val trimmed = FloatArray(actualLen)
         for (i in 0 until actualLen) {
             val n = norm[i]
@@ -277,7 +348,7 @@ object AudioDspProcessor {
 
     private fun resampleCubic(input: FloatArray, ratio: Float): FloatArray {
         if (input.size < 4) return input.copyOf()
-        val outLen = max(1, (input.size / ratio).roundToInt())
+        val outLen = (input.size / ratio).roundToInt().coerceIn(1, MAX_OUTPUT_SAMPLES)
         val out = FloatArray(outLen)
         val last = input.lastIndex
 
@@ -291,7 +362,6 @@ object AudioDspProcessor {
             val x1 = input[(idx + 1).coerceIn(0, last)]
             val x2 = input[(idx + 2).coerceIn(0, last)]
 
-            // Catmull-Rom cubic interpolation
             val a = -0.5f * xm1 + 1.5f * x0 - 1.5f * x1 + 0.5f * x2
             val b = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2
             val c = -0.5f * xm1 + 0.5f * x1
@@ -321,7 +391,7 @@ object AudioDspProcessor {
         val cepIm = FloatArray(n)
         val env = FloatArray(half + 1)
 
-        val lifteringCutoff = 22 // smooth spectral vocal tract envelope
+        val lifteringCutoff = 22
 
         var pos = 0
         while (pos < input.size) {
@@ -333,7 +403,6 @@ object AudioDspProcessor {
 
             fft(re, im, invert = false)
 
-            // Compute symmetric log-magnitude
             for (k in 0..half) {
                 val mag = sqrt(re[k] * re[k] + im[k] * im[k]).coerceAtLeast(1e-5f)
                 val lm = ln(mag)
@@ -347,10 +416,8 @@ object AudioDspProcessor {
                 }
             }
 
-            // Real cepstrum via IFFT
             fft(logMag, cepIm, invert = true)
 
-            // Low-quefrency liftering with cosine taper
             for (q in 0 until n) {
                 val dist = min(q, n - q)
                 val weight = when {
@@ -365,13 +432,11 @@ object AudioDspProcessor {
                 cepIm[q] = 0f
             }
 
-            // Back to smoothed spectral log-envelope
             fft(logMag, cepIm, invert = false)
             for (k in 0..half) {
                 env[k] = logMag[k]
             }
 
-            // Warp envelope and apply magnitude ratio while keeping exact phase
             for (k in 1 until half) {
                 val srcPos = k / warpRatio
                 val sIdx = srcPos.toInt().coerceIn(0, half - 1)
@@ -381,7 +446,7 @@ object AudioDspProcessor {
                 } else {
                     env[sIdx] + (env[sIdx + 1] - env[sIdx]) * sFrac
                 }
-                val gain = exp((warpedLogEnv - env[k]).coerceIn(-1.4f, 1.4f))
+                val gain = exp((warpedLogEnv - env[k]).coerceIn(-1.8f, 1.8f))
                 re[k] *= gain
                 im[k] *= gain
                 re[n - k] *= gain
@@ -409,9 +474,6 @@ object AudioDspProcessor {
         return result
     }
 
-    /**
-     * In-place radix-2 Cooley-Tukey FFT.
-     */
     private fun fft(re: FloatArray, im: FloatArray, invert: Boolean) {
         val n = re.size
         var j = 0
@@ -466,13 +528,14 @@ object AudioDspProcessor {
         }
     }
 
-    private fun applyVibrato(input: FloatArray, intensity: Float): FloatArray {
+    private fun applyVibrato(input: FloatArray, intensity: Float, rateHz: Float): FloatArray {
         val out = FloatArray(input.size)
-        val bufSize = 1024
+        val bufSize = 4096
         val delayBuf = FloatArray(bufSize)
         var writeIdx = 0
-        val lfoFreq = 5.4f
-        val maxDelaySamples = 40f + intensity * 140f // 1ms..4ms wobble
+        val lfoFreq = rateHz.coerceAtLeast(0.2f)
+        val maxDelaySamples = (40f + intensity * 160f).coerceAtMost(bufSize - 64f)
+        val blend = (intensity * 0.7f).coerceIn(0f, 1f)
 
         for (i in input.indices) {
             delayBuf[writeIdx] = input[i]
@@ -484,18 +547,53 @@ object AudioDspProcessor {
             val r1 = (r0 + 1) % bufSize
             val frac = readPos - readPos.toInt()
             val delayed = delayBuf[r0] + (delayBuf[r1] - delayBuf[r0]) * frac
-            out[i] = input[i] * (1f - intensity * 0.65f) + delayed * (intensity * 0.65f)
+            out[i] = input[i] * (1f - blend) + delayed * blend
             writeIdx = (writeIdx + 1) % bufSize
         }
         return out
     }
 
+    private fun applyChorus(input: FloatArray, mix: Float): FloatArray {
+        val out = FloatArray(input.size)
+        val bufSize = 4096
+        val delayBuf = FloatArray(bufSize)
+        var writeIdx = 0
+        val wetMix = mix.coerceIn(0f, 1.5f) * 0.55f
+
+        for (i in input.indices) {
+            val x = input[i]
+            delayBuf[writeIdx] = x
+
+            // Two detuned LFO voices (14ms & 21ms center delays)
+            val lfo1 = 0.5f * (1f + sin(2.0 * PI * 1.15 * i / SR).toFloat())
+            val lfo2 = 0.5f * (1f + sin(2.0 * PI * 1.75 * i / SR + 1.8).toFloat())
+            val d1 = 440f + lfo1 * 240f
+            val d2 = 720f + lfo2 * 280f
+
+            val v1 = readFractional(delayBuf, writeIdx, d1, bufSize)
+            val v2 = readFractional(delayBuf, writeIdx, d2, bufSize)
+            out[i] = x + (v1 + v2) * 0.5f * wetMix
+            writeIdx = (writeIdx + 1) % bufSize
+        }
+        return out
+    }
+
+    private fun readFractional(buf: FloatArray, writeIdx: Int, delay: Float, size: Int): Float {
+        var rp = writeIdx - delay
+        if (rp < 0) rp += size
+        val r0 = rp.toInt() % size
+        val r1 = (r0 + 1) % size
+        val frac = rp - rp.toInt()
+        return buf[r0] + (buf[r1] - buf[r0]) * frac
+    }
+
     private fun applyRobotEffect(input: FloatArray, intensity: Float): FloatArray {
         val out = FloatArray(input.size)
-        val combDelay = 340 // ~7.7ms metallic resonance
+        val combDelay = 340
         val combBuf = FloatArray(combDelay)
         var combIdx = 0
         val carrierHz = 95f
+        val blend = intensity.coerceIn(0f, 1f)
 
         for (i in input.indices) {
             val x = input[i]
@@ -504,50 +602,73 @@ object AudioDspProcessor {
             val combOut = combBuf[combIdx]
             combBuf[combIdx] = ring * 0.65f + combOut * 0.45f
             combIdx = (combIdx + 1) % combDelay
-            val wet = (ring * 0.55f + combOut * 0.55f)
-            out[i] = x * (1f - intensity) + wet * intensity
+            val wet = ring * 0.55f + combOut * 0.55f
+            out[i] = x * (1f - blend) + wet * blend
         }
         return out
     }
 
-    private fun applyEcho(input: FloatArray, mix: Float, delayMs: Float): FloatArray {
-        val delaySamples = ((delayMs / 1000f) * SR).roundToInt().coerceIn(2205, 26460)
-        val tailSamples = (delaySamples * 2.5f).roundToInt().coerceAtMost(WavAudioIO.SAMPLE_RATE * 2)
-        val out = FloatArray(input.size + tailSamples)
+    private fun applyBitcrush(input: FloatArray, amount: Float): FloatArray {
+        val out = FloatArray(input.size)
+        val holdCount = (1 + (amount * 14f).roundToInt()).coerceAtLeast(1)
+        val levels = (32f - amount * 26f).coerceAtLeast(3f)
+        var held = 0f
+        for (i in input.indices) {
+            if (i % holdCount == 0) {
+                held = (input[i] * levels).roundToInt() / levels
+            }
+            out[i] = input[i] * (1f - amount.coerceIn(0f, 1f) * 0.85f) +
+                held * (amount.coerceIn(0f, 1f) * 0.85f)
+        }
+        return out
+    }
+
+    private fun applyEcho(input: FloatArray, mix: Float, delayMs: Float, feedback: Float): FloatArray {
+        val delaySamples = ((delayMs / 1000f) * SR).roundToInt().coerceIn(220, SR.toInt() * 10)
+        val safeFeedback = feedback.coerceIn(0f, 0.94f)
+        val tailSamples = (delaySamples * (1.5f + safeFeedback * 3f)).roundToInt()
+            .coerceAtMost(WavAudioIO.SAMPLE_RATE * 6)
+        val outLen = min(MAX_OUTPUT_SAMPLES, input.size + tailSamples)
+        val out = FloatArray(outLen)
         val delayBuf = FloatArray(delaySamples)
         var idx = 0
         var lpState = 0f
-        val feedback = 0.25f + mix * 0.30f
 
         for (i in out.indices) {
             val dry = if (i < input.size) input[i] else 0f
             val delayed = delayBuf[idx]
-            // Warm 1-pole lowpass damping in echo feedback
             lpState = lpState * 0.45f + delayed * 0.55f
-            delayBuf[idx] = dry + lpState * feedback
+            delayBuf[idx] = dry + lpState * safeFeedback
             idx = (idx + 1) % delaySamples
-            out[i] = dry + delayed * (mix * 0.65f)
+            out[i] = dry + delayed * (mix * 0.70f)
         }
         return out
     }
 
-    private fun applySchroederReverb(input: FloatArray, mix: Float): FloatArray {
-        val tailLen = (WavAudioIO.SAMPLE_RATE * 0.9f).roundToInt()
-        val out = FloatArray(input.size + tailLen)
+    private fun applySchroederReverb(input: FloatArray, mix: Float, roomSize: Float): FloatArray {
+        val roomScale = roomSize.coerceIn(0.1f, 2.5f)
+        val tailLen = (WavAudioIO.SAMPLE_RATE * (0.4f + roomScale * 0.9f))
+            .roundToInt()
+            .coerceAtMost(WavAudioIO.SAMPLE_RATE * 4)
+        val outLen = min(MAX_OUTPUT_SAMPLES, input.size + tailLen)
+        val out = FloatArray(outLen)
 
-        val combDelays = intArrayOf(1557, 1617, 1491, 1422)
+        val baseDelays = intArrayOf(1557, 1617, 1491, 1422)
+        val combDelays = IntArray(baseDelays.size) { i ->
+            (baseDelays[i] * (0.5f + roomScale * 0.7f)).roundToInt().coerceAtLeast(200)
+        }
         val combBuffers = Array(combDelays.size) { FloatArray(combDelays[it]) }
         val combIndices = IntArray(combDelays.size)
         val combFilterStates = FloatArray(combDelays.size)
-        val combFeedback = 0.72f + mix * 0.14f
+        val combFeedback = (0.62f + roomScale * 0.24f).coerceIn(0.4f, 0.92f)
         val damp = 0.28f
 
         val allpassDelays = intArrayOf(225, 556)
         val allpassBuffers = Array(allpassDelays.size) { FloatArray(allpassDelays[it]) }
         val allpassIndices = IntArray(allpassDelays.size)
 
-        val wetGain = mix * 0.52f
-        val dryGain = 1f - mix * 0.22f
+        val wetGain = mix * 0.55f
+        val dryGain = (1f - mix * 0.20f).coerceAtLeast(0.25f)
 
         for (i in out.indices) {
             val dry = if (i < input.size) input[i] else 0f
@@ -579,7 +700,7 @@ object AudioDspProcessor {
         return out
     }
 
-    private fun applyOutputStage(samples: FloatArray, normalize: Boolean) {
+    private fun applyOutputStage(samples: FloatArray, normalize: Boolean, outputGainDb: Float) {
         if (samples.isEmpty()) return
         if (normalize) {
             var peak = 0f
@@ -588,15 +709,18 @@ object AudioDspProcessor {
                 if (a > peak) peak = a
             }
             if (peak > 1e-4f) {
-                val gain = (0.89f / peak).coerceIn(0.25f, 3.2f)
+                val gain = (0.89f / peak).coerceIn(0.20f, 4.0f)
                 for (i in samples.indices) {
                     samples[i] *= gain
                 }
             }
         }
-        // Soft brickwall tanh limiter to guarantee zero hard clipping
+        val postGainLin = if (abs(outputGainDb) > 0.05f) {
+            10.0.pow(outputGainDb / 20.0).toFloat()
+        } else 1f
+
         for (i in samples.indices) {
-            val s = samples[i]
+            val s = samples[i] * postGainLin
             samples[i] = if (abs(s) > 0.85f) {
                 tanh(s.toDouble()).toFloat()
             } else {

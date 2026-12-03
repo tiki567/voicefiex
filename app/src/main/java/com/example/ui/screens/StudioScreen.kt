@@ -48,9 +48,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
@@ -67,7 +67,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -92,7 +91,6 @@ import com.example.ui.theme.StudioOutline
 import com.example.ui.theme.StudioOutlineSubtle
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceElevated
-import com.example.ui.theme.StudioSurfaceHigh
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -365,24 +363,34 @@ fun StudioScreen(
                 }
             }
 
-            // Manual Tuning Console Header & Tabs
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = stringResource(R.string.studio_manual_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
+            // Manual Tuning Console Header & 4 Tabs
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column {
+                    Text(
+                        text = stringResource(R.string.studio_manual_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = stringResource(R.string.studio_unlimited_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextMuted,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
 
                 val rackTabs = listOf(
                     stringResource(R.string.tab_voice_pitch),
-                    stringResource(R.string.tab_clean_eq),
+                    stringResource(R.string.tab_clean_enhance),
+                    stringResource(R.string.tab_eq_filter),
                     stringResource(R.string.tab_fx_space)
                 )
 
-                TabRow(
+                ScrollableTabRow(
                     selectedTabIndex = selectedRackTab,
                     containerColor = StudioSurfaceElevated,
                     contentColor = CyanAccent,
+                    edgePadding = 4.dp,
                     indicator = { tabPositions ->
                         TabRowDefaults.SecondaryIndicator(
                             modifier = Modifier.tabIndicatorOffset(tabPositions[selectedRackTab]),
@@ -416,7 +424,11 @@ fun StudioScreen(
                         params = studioState.params,
                         onUpdateParams = onUpdateParams
                     )
-                    1 -> CleanEqTabContent(
+                    1 -> CleanEnhanceTabContent(
+                        params = studioState.params,
+                        onUpdateParams = onUpdateParams
+                    )
+                    2 -> EqFilterTabContent(
                         params = studioState.params,
                         onUpdateParams = onUpdateParams
                     )
@@ -548,7 +560,6 @@ private fun VoicePitchTabContent(
     onUpdateParams: ((VoiceTuningParams) -> VoiceTuningParams) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Helpful manual guide for crafting a natural female / girl voice
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = CoralPrimary.copy(alpha = 0.10f),
@@ -567,7 +578,7 @@ private fun VoicePitchTabContent(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Gợi ý tự chỉnh giọng nữ: kéo Cao độ lên +5.0 đến +7.0 st kết hợp Âm sắc (Formant) +2.5 đến +4.0 st để giọng thanh mà không bị méo như sóc.",
+                    text = "Gợi ý tự chỉnh giọng nữ: kéo Cao độ +5.0 → +7.0 st kết hợp Âm sắc (Formant) +2.5 → +4.0 st và Giảm chói (De-Esser) ~35%. Mọi thông số đều cho phép tăng/giảm không giới hạn.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextPrimary
                 )
@@ -579,12 +590,13 @@ private fun VoicePitchTabContent(
             hint = stringResource(R.string.param_pitch_hint),
             valueText = formatSignedSemitones(params.pitchSemitones),
             value = params.pitchSemitones,
-            valueRange = -12f..12f,
+            defaultRange = -12f..12f,
             stepAmount = 0.5f,
+            unitLabel = "st",
             accentColor = CoralPrimary,
             sliderTestTag = "slider_pitch",
             onValueChange = { v ->
-                val snapped = (v * 2f).roundToInt() / 2f
+                val snapped = (v * 10f).roundToInt() / 10f
                 onUpdateParams { it.copy(pitchSemitones = snapped) }
             }
         )
@@ -594,12 +606,13 @@ private fun VoicePitchTabContent(
             hint = stringResource(R.string.param_formant_hint),
             valueText = formatSignedSemitones(params.formantSemitones),
             value = params.formantSemitones,
-            valueRange = -6f..6f,
+            defaultRange = -6f..6f,
             stepAmount = 0.5f,
+            unitLabel = "st",
             accentColor = CyanAccent,
             sliderTestTag = "slider_formant",
             onValueChange = { v ->
-                val snapped = (v * 2f).roundToInt() / 2f
+                val snapped = (v * 10f).roundToInt() / 10f
                 onUpdateParams { it.copy(formantSemitones = snapped) }
             }
         )
@@ -608,8 +621,10 @@ private fun VoicePitchTabContent(
             title = stringResource(R.string.param_speed),
             valueText = "%.2fx".format(params.speedMultiplier),
             value = params.speedMultiplier,
-            valueRange = 0.6f..1.6f,
+            defaultRange = 0.6f..1.6f,
             stepAmount = 0.05f,
+            unitLabel = "x",
+            hardMin = 0.1f,
             accentColor = AmberWarm,
             sliderTestTag = "slider_speed",
             onValueChange = { v ->
@@ -622,18 +637,37 @@ private fun VoicePitchTabContent(
             title = stringResource(R.string.param_vibrato),
             valueText = formatPercent(params.vibratoIntensity),
             value = params.vibratoIntensity,
-            valueRange = 0f..1f,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
             accentColor = CyanAccent,
             sliderTestTag = "slider_vibrato",
             onValueChange = { v ->
                 onUpdateParams { it.copy(vibratoIntensity = v) }
             }
         )
+
+        StudioParameterSlider(
+            title = stringResource(R.string.param_vibrato_rate),
+            valueText = "%.1f Hz".format(params.vibratoRateHz),
+            value = params.vibratoRateHz,
+            defaultRange = 1f..12f,
+            stepAmount = 0.5f,
+            unitLabel = "Hz",
+            hardMin = 0.2f,
+            accentColor = CyanAccent,
+            sliderTestTag = "slider_vibrato_rate",
+            onValueChange = { v ->
+                onUpdateParams { it.copy(vibratoRateHz = (v * 10f).roundToInt() / 10f) }
+            }
+        )
     }
 }
 
 @Composable
-private fun CleanEqTabContent(
+private fun CleanEnhanceTabContent(
     params: VoiceTuningParams,
     onUpdateParams: ((VoiceTuningParams) -> VoiceTuningParams) -> Unit
 ) {
@@ -643,7 +677,11 @@ private fun CleanEqTabContent(
             hint = stringResource(R.string.param_noise_gate_hint),
             valueText = formatPercent(params.noiseGateStrength),
             value = params.noiseGateStrength,
-            valueRange = 0f..1f,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
             accentColor = CyanAccent,
             sliderTestTag = "slider_noise_gate",
             onValueChange = { v -> onUpdateParams { it.copy(noiseGateStrength = v) } }
@@ -654,19 +692,67 @@ private fun CleanEqTabContent(
             hint = stringResource(R.string.param_compressor_hint),
             valueText = formatPercent(params.compressorAmount),
             value = params.compressorAmount,
-            valueRange = 0f..1f,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
             accentColor = AmberWarm,
             sliderTestTag = "slider_compressor",
             onValueChange = { v -> onUpdateParams { it.copy(compressorAmount = v) } }
         )
 
-        StudioSwitchRow(
-            title = stringResource(R.string.param_highpass),
-            subtitle = "Lọc bỏ tần số ù dưới 80 Hz và tiếng bật hơi micro",
-            checked = params.highPassEnabled,
-            onCheckedChange = { checked -> onUpdateParams { it.copy(highPassEnabled = checked) } },
+        StudioParameterSlider(
+            title = stringResource(R.string.param_deesser),
+            hint = stringResource(R.string.param_deesser_hint),
+            valueText = formatPercent(params.deEsserStrength),
+            value = params.deEsserStrength,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
             accentColor = CyanAccent,
-            testTag = "switch_highpass"
+            sliderTestTag = "slider_deesser",
+            onValueChange = { v -> onUpdateParams { it.copy(deEsserStrength = v) } }
+        )
+
+        StudioParameterSlider(
+            title = stringResource(R.string.param_warmth),
+            hint = stringResource(R.string.param_warmth_hint),
+            valueText = formatPercent(params.warmthDrive),
+            value = params.warmthDrive,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
+            accentColor = CoralPrimary,
+            sliderTestTag = "slider_warmth",
+            onValueChange = { v -> onUpdateParams { it.copy(warmthDrive = v) } }
+        )
+
+        StudioParameterSlider(
+            title = stringResource(R.string.param_output_gain),
+            valueText = formatSignedDb(params.outputGainDb),
+            value = params.outputGainDb,
+            defaultRange = -18f..18f,
+            stepAmount = 1f,
+            unitLabel = "dB",
+            accentColor = AmberWarm,
+            sliderTestTag = "slider_output_gain",
+            onValueChange = { v ->
+                onUpdateParams { it.copy(outputGainDb = (v * 10f).roundToInt() / 10f) }
+            }
+        )
+
+        StudioSwitchRow(
+            title = stringResource(R.string.param_auto_trim),
+            subtitle = "Tự động cắt bỏ khoảng lặng dư thừa ở đầu và cuối bản thu",
+            checked = params.autoTrimSilence,
+            onCheckedChange = { checked -> onUpdateParams { it.copy(autoTrimSilence = checked) } },
+            accentColor = CyanAccent,
+            testTag = "switch_auto_trim"
         )
 
         StudioSwitchRow(
@@ -677,45 +763,95 @@ private fun CleanEqTabContent(
             accentColor = AmberWarm,
             testTag = "switch_normalize"
         )
+    }
+}
 
+@Composable
+private fun EqFilterTabContent(
+    params: VoiceTuningParams,
+    onUpdateParams: ((VoiceTuningParams) -> VoiceTuningParams) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             text = stringResource(R.string.param_eq_title),
             style = MaterialTheme.typography.titleSmall,
-            color = TextSecondary,
-            modifier = Modifier.padding(top = 4.dp)
+            color = TextSecondary
         )
 
         StudioParameterSlider(
             title = stringResource(R.string.param_eq_bass),
             valueText = formatSignedDb(params.bassGainDb),
             value = params.bassGainDb,
-            valueRange = -12f..12f,
+            defaultRange = -12f..12f,
             stepAmount = 1f,
+            unitLabel = "dB",
             accentColor = CoralPrimary,
             sliderTestTag = "slider_eq_bass",
-            onValueChange = { v -> onUpdateParams { it.copy(bassGainDb = (v * 2f).roundToInt() / 2f) } }
+            onValueChange = { v -> onUpdateParams { it.copy(bassGainDb = (v * 10f).roundToInt() / 10f) } }
         )
 
         StudioParameterSlider(
             title = stringResource(R.string.param_eq_mid),
             valueText = formatSignedDb(params.midGainDb),
             value = params.midGainDb,
-            valueRange = -12f..12f,
+            defaultRange = -12f..12f,
             stepAmount = 1f,
+            unitLabel = "dB",
             accentColor = AmberWarm,
             sliderTestTag = "slider_eq_mid",
-            onValueChange = { v -> onUpdateParams { it.copy(midGainDb = (v * 2f).roundToInt() / 2f) } }
+            onValueChange = { v -> onUpdateParams { it.copy(midGainDb = (v * 10f).roundToInt() / 10f) } }
         )
 
         StudioParameterSlider(
             title = stringResource(R.string.param_eq_treble),
             valueText = formatSignedDb(params.trebleGainDb),
             value = params.trebleGainDb,
-            valueRange = -12f..12f,
+            defaultRange = -12f..12f,
             stepAmount = 1f,
+            unitLabel = "dB",
             accentColor = CyanAccent,
             sliderTestTag = "slider_eq_treble",
-            onValueChange = { v -> onUpdateParams { it.copy(trebleGainDb = (v * 2f).roundToInt() / 2f) } }
+            onValueChange = { v -> onUpdateParams { it.copy(trebleGainDb = (v * 10f).roundToInt() / 10f) } }
+        )
+
+        StudioSwitchRow(
+            title = stringResource(R.string.param_highpass),
+            subtitle = "Bật bộ lọc cắt ù nền & tiếng bật hơi micro ở tần số thấp",
+            checked = params.highPassEnabled,
+            onCheckedChange = { checked -> onUpdateParams { it.copy(highPassEnabled = checked) } },
+            accentColor = CyanAccent,
+            testTag = "switch_highpass"
+        )
+
+        if (params.highPassEnabled) {
+            StudioParameterSlider(
+                title = stringResource(R.string.param_highpass_hz),
+                valueText = "${params.highPassHz.roundToInt()} Hz",
+                value = params.highPassHz,
+                defaultRange = 30f..500f,
+                stepAmount = 10f,
+                unitLabel = "Hz",
+                hardMin = 15f,
+                hardMax = 18000f,
+                accentColor = CyanAccent,
+                sliderTestTag = "slider_highpass_hz",
+                onValueChange = { v -> onUpdateParams { it.copy(highPassHz = v) } }
+            )
+        }
+
+        StudioParameterSlider(
+            title = stringResource(R.string.param_lowpass_hz),
+            hint = "Giảm xuống ~3000 Hz để tạo chất giọng bộ đàm / điện thoại",
+            valueText = if (params.lowPassHz >= 19500f) "Mở hết (20 kHz)" else "${params.lowPassHz.roundToInt()} Hz",
+            value = params.lowPassHz,
+            defaultRange = 800f..20000f,
+            stepAmount = 250f,
+            unitLabel = "Hz",
+            hardMin = 250f,
+            hardMax = 20000f,
+            accentColor = AmberWarm,
+            sliderTestTag = "slider_lowpass_hz",
+            onValueChange = { v -> onUpdateParams { it.copy(lowPassHz = v) } }
         )
     }
 }
@@ -727,20 +863,56 @@ private fun SpaceFxTabContent(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         StudioParameterSlider(
+            title = stringResource(R.string.param_chorus),
+            valueText = formatPercent(params.chorusMix),
+            value = params.chorusMix,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
+            accentColor = CyanAccent,
+            sliderTestTag = "slider_chorus",
+            onValueChange = { v -> onUpdateParams { it.copy(chorusMix = v) } }
+        )
+
+        StudioParameterSlider(
             title = stringResource(R.string.param_reverb),
             valueText = formatPercent(params.reverbMix),
             value = params.reverbMix,
-            valueRange = 0f..1f,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
             accentColor = CyanAccent,
             sliderTestTag = "slider_reverb",
             onValueChange = { v -> onUpdateParams { it.copy(reverbMix = v) } }
         )
 
         StudioParameterSlider(
+            title = stringResource(R.string.param_reverb_room),
+            valueText = formatPercent(params.reverbRoomSize),
+            value = params.reverbRoomSize,
+            defaultRange = 0.1f..1.2f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0.1f,
+            accentColor = CyanAccent,
+            sliderTestTag = "slider_reverb_room",
+            onValueChange = { v -> onUpdateParams { it.copy(reverbRoomSize = v) } }
+        )
+
+        StudioParameterSlider(
             title = stringResource(R.string.param_echo),
             valueText = formatPercent(params.echoMix),
             value = params.echoMix,
-            valueRange = 0f..1f,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
             accentColor = AmberWarm,
             sliderTestTag = "slider_echo",
             onValueChange = { v -> onUpdateParams { it.copy(echoMix = v) } }
@@ -750,21 +922,58 @@ private fun SpaceFxTabContent(
             title = stringResource(R.string.param_echo_delay),
             valueText = "${params.echoDelayMs.roundToInt()} ms",
             value = params.echoDelayMs,
-            valueRange = 100f..500f,
+            defaultRange = 80f..800f,
             stepAmount = 20f,
+            unitLabel = "ms",
+            hardMin = 10f,
             accentColor = AmberWarm,
             sliderTestTag = "slider_echo_delay",
             onValueChange = { v -> onUpdateParams { it.copy(echoDelayMs = v) } }
         )
 
         StudioParameterSlider(
+            title = stringResource(R.string.param_echo_feedback),
+            valueText = formatPercent(params.echoFeedback),
+            value = params.echoFeedback,
+            defaultRange = 0f..0.9f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
+            hardMax = 0.94f,
+            accentColor = AmberWarm,
+            sliderTestTag = "slider_echo_feedback",
+            onValueChange = { v -> onUpdateParams { it.copy(echoFeedback = v) } }
+        )
+
+        StudioParameterSlider(
             title = stringResource(R.string.param_robot),
             valueText = formatPercent(params.robotIntensity),
             value = params.robotIntensity,
-            valueRange = 0f..1f,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
+            hardMax = 1f,
             accentColor = CoralPrimary,
             sliderTestTag = "slider_robot",
             onValueChange = { v -> onUpdateParams { it.copy(robotIntensity = v) } }
+        )
+
+        StudioParameterSlider(
+            title = stringResource(R.string.param_bitcrush),
+            valueText = formatPercent(params.bitcrushAmount),
+            value = params.bitcrushAmount,
+            defaultRange = 0f..1f,
+            stepAmount = 0.05f,
+            displayMultiplier = 100f,
+            unitLabel = "%",
+            hardMin = 0f,
+            hardMax = 1f,
+            accentColor = CoralPrimary,
+            sliderTestTag = "slider_bitcrush",
+            onValueChange = { v -> onUpdateParams { it.copy(bitcrushAmount = v) } }
         )
     }
 }

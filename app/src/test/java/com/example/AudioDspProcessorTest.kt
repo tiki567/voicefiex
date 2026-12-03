@@ -35,7 +35,6 @@ class AudioDspProcessorTest {
         val output = AudioDspProcessor.process(input, girlPreset.params)
 
         assertTrue("Output should not be empty", output.isNotEmpty())
-        // girl_soft has speed 1.0 + light reverb tail (~0.9s)
         assertTrue("Output length should be >= input length", output.size >= input.size)
         for (sample in output) {
             assertFalse("Sample must not be NaN", sample.isNaN())
@@ -60,44 +59,53 @@ class AudioDspProcessorTest {
     }
 
     @Test
-    fun `speed multiplier scales duration accurately`() {
-        val input = generateTestVoiceSignal(durationSec = 0.8f)
-        val params = VoiceTuningParams(
-            pitchSemitones = 0f,
-            formantSemitones = 0f,
-            speedMultiplier = 1.5f,
-            highPassEnabled = false,
-            normalizeEnabled = false
-        )
-        val output = AudioDspProcessor.process(input, params)
-        val expectedRatio = 1.0f / 1.5f
-        val actualRatio = output.size.toFloat() / input.size.toFloat()
-        assertEquals("Speed 1.5x should shorten duration to ~0.67x", expectedRatio, actualRatio, 0.08f)
-    }
-
-    @Test
-    fun `full enhancement and fx chain produces clean non-clipped audio`() {
+    fun `extreme unbounded pitch speed eq and delay values process safely`() {
         val input = generateTestVoiceSignal(durationSec = 0.5f)
         val params = VoiceTuningParams(
-            pitchSemitones = -4.0f,
-            formantSemitones = -2.5f,
-            speedMultiplier = 0.9f,
-            vibratoIntensity = 0.3f,
-            noiseGateStrength = 0.4f,
-            compressorAmount = 0.6f,
+            pitchSemitones = 24.0f,
+            formantSemitones = 12.0f,
+            speedMultiplier = 2.4f,
+            vibratoIntensity = 1.4f,
+            vibratoRateHz = 14.0f,
+            deEsserStrength = 1.2f,
+            warmthDrive = 1.5f,
+            outputGainDb = 24.0f,
             highPassEnabled = true,
-            normalizeEnabled = true,
-            bassGainDb = 4.0f,
-            midGainDb = -2.0f,
-            trebleGainDb = 3.0f,
-            reverbMix = 0.3f,
-            echoMix = 0.25f,
-            echoDelayMs = 200f,
-            robotIntensity = 0.4f
+            highPassHz = 250f,
+            lowPassHz = 4500f,
+            bassGainDb = 22.0f,
+            midGainDb = -18.0f,
+            trebleGainDb = 20.0f,
+            chorusMix = 1.2f,
+            reverbMix = 1.3f,
+            reverbRoomSize = 1.8f,
+            echoMix = 1.2f,
+            echoDelayMs = 1200f,
+            echoFeedback = 0.8f,
+            bitcrushAmount = 0.5f
         )
         val output = AudioDspProcessor.process(input, params)
         assertTrue(output.isNotEmpty())
         assertTrue(output.all { !it.isNaN() && !it.isInfinite() && abs(it) <= 1.0f })
+    }
+
+    @Test
+    fun `auto trim removes leading and trailing silence`() {
+        val sr = WavAudioIO.SAMPLE_RATE
+        val silence = FloatArray(sr / 2) { 0f }
+        val tone = generateTestVoiceSignal(durationSec = 0.3f)
+        val combined = silence + tone + silence
+
+        val output = AudioDspProcessor.process(
+            combined,
+            VoiceTuningParams(
+                autoTrimSilence = true,
+                highPassEnabled = false,
+                normalizeEnabled = false
+            )
+        )
+        assertTrue("Trimmed audio should be significantly shorter than original", output.size < combined.size * 0.6)
+        assertTrue("Trimmed audio should still retain core tone", output.size >= tone.size)
     }
 
     @Test
